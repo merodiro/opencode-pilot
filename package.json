@@ -12,18 +12,17 @@
   },
   "type": "module",
   "scripts": {
-    "build": "vp pack"
+    "build": "vp pack",
+    "typecheck": "vp check --no-fmt --no-lint"
   },
   "exports": {
-    ".": "./index.ts",
-    "./tui": "./tui.tsx",
+    ".": "./src/index.ts",
+    "./tui": "./src/tui.tsx",
     "./gui-experimental": "./dist/gui-experimental.cjs",
-    "./rpc": "./rpc.ts"
+    "./rpc": "./src/rpc.ts"
   },
   "files": [
-    "index.ts",
-    "rpc.ts",
-    "tui.tsx",
+    "src",
     "dist"
   ],
   "dependencies": {

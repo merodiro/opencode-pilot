@@ -1,6 +1,6 @@
 let _opencode_plugin_gui = require("@opencode/plugin/gui");
 let solid_js_store = require("solid-js/store");
-// rpc.ts
+// src/rpc.ts
 const JevStatus = require("@opencode/plugin/rpc").Rpc.define({
 	id: "jev-router.status",
 	methods: {
@@ -66,7 +66,7 @@ const JevStatus = require("@opencode/plugin/rpc").Rpc.define({
 		]
 	} } }
 });
-// gui.tsx
+// src/gui.tsx
 var gui_default = _opencode_plugin_gui.Plugin.define({
 	i18n: { en: {
 		"pill.label": "Jev route",
