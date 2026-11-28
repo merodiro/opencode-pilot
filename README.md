@@ -22,7 +22,7 @@ The plugin registers its own virtual models and picks the session default, so th
 
 Select **`opencode-go/jev-auto`** for the full Go router, **`opencode/jev-lite`** for the free lite router, or **`claude-agent/jev-claude`** for the Claude Pro router. Subagents inherit the parent's router and are routed through that profile's cheaper subagent table (see [Subagents](#subagents)). The session keeps the virtual model while each request is resolved to a real model.
 
-The route tables below name specific models on purpose: they were tuned against a 2026-11-26 snapshot. If you use different providers, change the tables in `src/policy/routes.ts`; nothing else depends on them. Thresholds and limits live in `src/policy/config.ts`.
+The route tables below name specific models on purpose: they were tuned against a 2026-11-26 snapshot. If you use different providers, change the tables in `src/policy/profiles.ts`; nothing else depends on them. Thresholds and limits live in `src/policy/config.ts`.
 
 ## Routes
 
@@ -141,8 +141,8 @@ src/
   types.ts             shared types
   policy/              what the router decides with
     config.ts          thresholds, limits, classifier list, ROUTER_VERSION
-    routes.ts          route tables, escalation targets, subagent profiles
-    models.ts          the virtual models (jev-auto, jev-lite, jev-claude)
+    profiles.ts        virtual model profiles (route tables, escalation, subagent configs)
+    routes.ts          lookup helpers over profiles (routesFor, escalationFor, etc.)
   routing/             how a request becomes a route
     classify.ts        turn classification and failure triage (Jev decisions)
     primary.ts         per-request routing for primary sessions

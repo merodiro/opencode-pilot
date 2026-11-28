@@ -9,7 +9,7 @@ import {
 import { loggedDecisions } from "./session/decisions.js";
 import { routePrimary } from "./routing/primary.js";
 import { routeSubagent } from "./routing/subagent.js";
-import { VIRTUAL_MODELS } from "./policy/models.js";
+import { PROFILES } from "./policy/profiles.js";
 
 export default Plugin.define({
   id: "opencode-pilot",
@@ -22,33 +22,40 @@ export default Plugin.define({
     // provider is not available (for example Claude Pro without a
     // subscription), registration is skipped instead of failing setup.
     await ctx.model.transform((editor) => {
-      for (const entry of VIRTUAL_MODELS) {
-        if (editor.list(entry.providerID).length === 0) continue;
-        editor.update(entry.providerID, entry.id, (model) => {
+      for (const profile of PROFILES) {
+        const { virtual } = profile;
+        if (editor.list(virtual.providerID).length === 0) continue;
+        editor.update(virtual.providerID, virtual.id, (model) => {
           Object.assign(
             model,
             Model.Info.default(
-              Provider.ID.make(entry.providerID),
-              Model.ID.make(entry.id),
+              Provider.ID.make(virtual.providerID),
+              Model.ID.make(virtual.id),
             ),
           );
-          model.modelID = Model.ID.make(entry.modelID);
-          model.name = entry.name;
-          model.settings = { ...entry.settings } as typeof model.settings;
+          model.modelID = Model.ID.make(virtual.modelID);
+          model.name = virtual.name;
+          model.settings = { ...virtual.settings } as typeof model.settings;
           model.capabilities = {
             ...model.capabilities,
             tools: true,
             input: [
               "text",
               "image",
-              ...(entry.providerID === "claude-agent" ? ["pdf"] : []),
+              ...(virtual.providerID === "claude-agent" ? ["pdf"] : []),
             ],
             output: ["text"],
           };
-          model.limit = { context: entry.context, output: 65_536 };
+          model.limit = { context: virtual.context, output: 65_536 };
         });
       }
-      editor.default.set("opencode-go", "jev-auto");
+      const defaultProfile = PROFILES.find((profile) => profile.isDefault);
+      if (defaultProfile) {
+        editor.default.set(
+          defaultProfile.virtual.providerID,
+          defaultProfile.virtual.id,
+        );
+      }
     });
 
     // Subagents are not pinned. A subagent with no configured model inherits
@@ -128,11 +135,10 @@ export default Plugin.define({
         .catch(() => undefined);
     };
 
-    for (const providerID of [
-      "opencode-go",
-      "opencode",
-      "claude-agent",
-    ] as const) {
+    const hookProviders = [
+      ...new Set(PROFILES.map((profile) => profile.virtual.providerID)),
+    ];
+    for (const providerID of hookProviders) {
       await ctx.session.hook(
         "experimental.model.resolve",
         async (event) => {
