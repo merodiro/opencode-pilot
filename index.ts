@@ -163,7 +163,7 @@ const SUBAGENT_AUXILIARY = {
   generate: Model.Ref.parse("opencode/hy4-flash-free#none"),
 } satisfies Auxiliary;
 
-// Free children: `jev-lite` children and sessions still on `opencode/jev-sub`.
+// Free children: children of `jev-lite`.
 const LITE_SUBAGENT: SubagentProfile = {
   routes: SUBAGENT_ROUTES,
   escalation: {
@@ -212,10 +212,6 @@ function subagentProfileFor(providerID: string): SubagentProfile {
   if (providerID === "opencode") return LITE_SUBAGENT;
   if (providerID === "claude-agent") return CLAUDE_SUBAGENT;
   return GO_SUBAGENT;
-}
-
-function isSubagentModel(providerID: string, modelID: string): boolean {
-  return providerID === "opencode" && modelID === "jev-sub";
 }
 
 function routesFor(providerID: string, modelID: string) {
@@ -1096,14 +1092,6 @@ const VIRTUAL_MODELS = [
     context: 200_000,
   },
   {
-    providerID: "opencode",
-    id: "jev-sub",
-    modelID: "hy4-flash-free",
-    name: "Jev Sub (Free)",
-    settings: { reasoningEffort: "high" },
-    context: 200_000,
-  },
-  {
     providerID: "claude-agent",
     id: "jev-claude",
     modelID: "sonnet",
@@ -1156,7 +1144,7 @@ export default Plugin.define({
     // Subagents are not pinned. A subagent with no configured model inherits
     // the parent session's model, so children of a router session reach the
     // resolve hook below and are routed through that profile's subagent table.
-    // A subagent that pins its own model (including `opencode/jev-sub`) keeps it.
+    // A subagent that pins its own model keeps it.
     // A session's parent never changes, so the lookup is cached for its lifetime.
     const children = new Map<string, boolean>();
     const isChild = async (sessionID: string): Promise<boolean> => {
@@ -1238,23 +1226,6 @@ export default Plugin.define({
       await ctx.session.hook(
         "experimental.model.resolve",
         async (event) => {
-          if (isSubagentModel(event.model.providerID, event.model.id)) {
-            if (event.kind !== "primary") {
-              const model = LITE_SUBAGENT.auxiliary[event.kind];
-              event.model = model;
-              await report(model, "auxiliary", event.sessionID);
-              return;
-            }
-            event.model = await routeSubagent(
-              ctx,
-              event.sessionID,
-              event.agent,
-              LITE_SUBAGENT,
-              (model, tier) => report(model, tier, event.sessionID),
-            );
-            return;
-          }
-
           const routes = routesFor(event.model.providerID, event.model.id);
           if (!routes) return;
 
@@ -1318,7 +1289,6 @@ export default Plugin.define({
           if (event.type !== "session.model.selected") continue;
           const { sessionID, model } = event.data;
           if (routesFor(model.providerID, model.id)) continue;
-          if (isSubagentModel(model.providerID, model.id)) continue;
           await report(model, "manual", sessionID);
         }
       } catch {
