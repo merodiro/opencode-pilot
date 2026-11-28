@@ -1,6 +1,6 @@
 {
   "name": "@merodiro/opencode-pilot",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Auto-route OpenCode turns by difficulty across Go, free, and Claude Pro profiles",
   "license": "MIT",
   "publishConfig": {
