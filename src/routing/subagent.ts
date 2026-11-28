@@ -12,7 +12,6 @@ import {
 } from "../session/state.js";
 import {
   lastUserIndex,
-  modelFailedRecently,
   struggling,
   toolFailures,
 } from "../session/messages.js";
@@ -65,11 +64,11 @@ export async function routeSubagent(
   const state = await readState(ctx, sessionID);
   const failures = toolFailures(messages, userIndex);
   // No human is watching a subagent, and a free model request can fail on a
-  // per-model rate limit, so one failed request is enough to switch families.
+  // per-model rate limit, so one failed request in this turn is enough to switch
+  // families. `modelErrors` only counts this turn's messages.
   const failed =
     (state?.userMessageID === user.id && state.escalated === true) ||
     failures.modelErrors > 0 ||
-    modelFailedRecently(messages) ||
     struggling(failures);
 
   if (state?.userMessageID === user.id && state.route !== "implementation") {

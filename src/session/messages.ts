@@ -86,17 +86,6 @@ export function toolFailures(messages: Messages, userIndex: number): Failures {
   return { total, longestStreak, modelErrors, evidence };
 }
 
-// A failed request often ends the turn, so the next user message would start from
-// a clean streak. A failed last response still means the provider is unhealthy.
-export function modelFailedRecently(messages: Messages): boolean {
-  for (let index = messages.length - 1; index >= 0; index--) {
-    const message = messages[index];
-    if (message.type !== "assistant") continue;
-    return message.error !== undefined;
-  }
-  return false;
-}
-
 // Two failures in a row, or three across a turn, means the plan or the model is
 // not holding up. Escalate instead of letting the turn grind on the cheaper tier.
 export function struggling(failures: Failures): boolean {
