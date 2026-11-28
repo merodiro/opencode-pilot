@@ -6,7 +6,7 @@ Version 0.1.0 — testing release. Routes each turn to a model by difficulty, th
 
 ```jsonc
 {
-  "plugins": ["@merodiro/opencode-pilot@latest"]
+  "plugins": ["@merodiro/opencode-pilot@latest"],
 }
 ```
 
@@ -14,7 +14,7 @@ Or from a checkout, with no other configuration:
 
 ```jsonc
 {
-  "plugins": ["./plugins/jev-router"]
+  "plugins": ["./plugins/jev-router"],
 }
 ```
 
@@ -22,22 +22,22 @@ The plugin registers its own virtual models and picks the session default, so th
 
 Select **`opencode-go/jev-auto`** for the full Go router, **`opencode/jev-lite`** for the free lite router, or **`claude-agent/jev-claude`** for the Claude Pro router. Subagents inherit the parent's router and are routed through that profile's cheaper subagent table (see [Subagents](#subagents)). The session keeps the virtual model while each request is resolved to a real model.
 
-The route tables below name specific models on purpose: they were tuned against a 2026-11-26 snapshot. If you use different providers, change the tables in `index.ts`; nothing else depends on them.
+The route tables below name specific models on purpose: they were tuned against a 2026-11-26 snapshot. If you use different providers, change the tables in `src/policy/routes.ts`; nothing else depends on them. Thresholds and limits live in `src/policy/config.ts`.
 
 ## Routes
 
 ### `jev-auto` — Go
 
-| Request                                        | Model                            | Why                                                                                     |
-| ---------------------------------------------- | -------------------------------- | --------------------------------------------------------------------------------------- |
-| Quick question or tiny change                  | `hy4-flash-free#none`            | Free, fast, 1M context, zero-retention.                                                 |
-| Standard planning                              | `muse-spark-1.3-contributor`     | Index 36.6 at about $0.021/task in the 2026-11-26 snapshot; 1M context.                  |
-| Complex planning                               | `muse-spark-1.3-contributor#xhigh` | Top effort the model exposes; complex turns are rare enough to spend it.              |
-| Implementation after the first successful edit | `deepseek-v4.1-flash#high`       | 182 tok/s, proven tool loops, and keeps execution off the region-gated model.           |
-| Implementation on a complex turn               | `muse-spark-1.3-contributor#xhigh` | The first edit is not where a hard task gets easier; keeps the planned effort.        |
-| Repeated tool failures                         | `deepseek-v4.1-flash#max`        | Escalate to a different family (32.4 Index, zero-retention, not region-gated) so a Muse rate limit, block or outage is escaped instead of retried. |
-| Titles and transient generation                | `hy4-flash-free#none`            | Free and fast.                                                                          |
-| Compaction                                     | `hungerg-free`                   | Free, heavier, and 1M context.                                                          |
+| Request                                        | Model                              | Why                                                                                                                                                |
+| ---------------------------------------------- | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Quick question or tiny change                  | `hy4-flash-free#none`              | Free, fast, 1M context, zero-retention.                                                                                                            |
+| Standard planning                              | `muse-spark-1.3-contributor`       | Index 36.6 at about $0.021/task in the 2026-11-26 snapshot; 1M context.                                                                            |
+| Complex planning                               | `muse-spark-1.3-contributor#xhigh` | Top effort the model exposes; complex turns are rare enough to spend it.                                                                           |
+| Implementation after the first successful edit | `deepseek-v4.1-flash#high`         | 182 tok/s, proven tool loops, and keeps execution off the region-gated model.                                                                      |
+| Implementation on a complex turn               | `muse-spark-1.3-contributor#xhigh` | The first edit is not where a hard task gets easier; keeps the planned effort.                                                                     |
+| Repeated tool failures                         | `deepseek-v4.1-flash#max`          | Escalate to a different family (32.4 Index, zero-retention, not region-gated) so a Muse rate limit, block or outage is escaped instead of retried. |
+| Titles and transient generation                | `hy4-flash-free#none`              | Free and fast.                                                                                                                                     |
+| Compaction                                     | `hungerg-free`                     | Free, heavier, and 1M context.                                                                                                                     |
 
 Planning runs on Muse Spark 1.3 Contributor: 36.6 Index at ~$0.021/task against DeepSeek's 28.7 at ~$0.018 and 32.4 at ~$0.024. That is roughly 28% more capability for ~17% more cost per task, and its output tokens cost a third as much ($0.20 vs $0.60 per 1M). The tradeoffs are deliberate: the contributor tier trains Meta models on your prompts and completions, is not zero-retention, and is region-gated by Meta's Geographic Use Policy, so the workspace must allow paid endpoints that train on request data (Settings › Privacy). It is also about 35% slower (118 vs 182 tok/s), which is why implementation stays on DeepSeek `#high` — long tool loops care about throughput, and keeping one non-Muse route means a Muse block cannot stall execution. `#xhigh` is the top effort the model exposes; the snapshot only measures its default, so complex carries the unmeasured extra-effort step.
 
@@ -77,13 +77,13 @@ This profile uses the `claude-agent` provider and never selects Fable. Opus is r
 
 Subagents are not pinned. One with no configured model inherits the parent session's model, and the router detects the child session (it has a `parentID`) and routes it through the parent profile's subagent table instead of the parent's. Each table sits about one tier below its parent, so fan-out does not drain the parent's quota while delegated work keeps a capable model. Escalation is per route and always leaves the struggling model.
 
-| Request         | `jev-auto` child                   | `jev-claude` child | `jev-lite` child |
-| --------------- | ---------------------------------- | ------------------ | ---------------------------- |
-| `explore`/quick | `hy4-flash-free#none`              | `haiku#low`        | `hy4-flash-free#none`        |
-| Standard        | `deepseek-v4.1-flash#high`         | `sonnet#low`       | `hy4-flash-free#high`        |
-| Complex         | `muse-spark-1.3-contributor`       | `sonnet#medium`    | `seaglass-alpha-free#max`    |
-| Escalation      | quick→DeepSeek `#high`, standard→Muse, complex→DeepSeek `#max` | quick→`sonnet#medium`, else `sonnet#high` | `deepseek-v4.1-flash-free#max` |
-| Title, compaction | parent profile's auxiliary routes | parent profile's auxiliary routes | `hy4-flash-free` |
+| Request           | `jev-auto` child                                               | `jev-claude` child                        | `jev-lite` child               |
+| ----------------- | -------------------------------------------------------------- | ----------------------------------------- | ------------------------------ |
+| `explore`/quick   | `hy4-flash-free#none`                                          | `haiku#low`                               | `hy4-flash-free#none`          |
+| Standard          | `deepseek-v4.1-flash#high`                                     | `sonnet#low`                              | `hy4-flash-free#high`          |
+| Complex           | `muse-spark-1.3-contributor`                                   | `sonnet#medium`                           | `seaglass-alpha-free#max`      |
+| Escalation        | quick→DeepSeek `#high`, standard→Muse, complex→DeepSeek `#max` | quick→`sonnet#medium`, else `sonnet#high` | `deepseek-v4.1-flash-free#max` |
+| Title, compaction | parent profile's auxiliary routes                              | parent profile's auxiliary routes         | `hy4-flash-free`               |
 
 Claude children never use Opus. A subagent that pins its own model keeps it. To keep one subagent free in a paid session, pin a real free model such as `opencode/hy4-flash-free#high`; that pin is not routed and does not escalate.
 
@@ -128,7 +128,43 @@ Each record holds `ts`, `userMessageID`, `routerVersion`, `agent`, `kind` (`prim
 
 `routerVersion` is a fingerprint of the thresholds, failure limits, and log policy version that produced the decision. Group by it before drawing conclusions: records from different versions are not comparable, and route-table changes show up in `resolvedModel` instead. The log is analysis-only; if storage rejects a write, routing is unaffected.
 
-The UI parts read the same server-side state; they load from `tui.tsx` and the prebuilt `dist/gui-experimental.cjs` (rebuild with `mise run build` — or `vpr build` — from this directory after GUI edits; toolchain comes from `mise.toml`).
+The UI parts read the same server-side state; they load from `src/tui.tsx` and the prebuilt `dist/gui-experimental.cjs` (rebuild with `mise run build` — or `vpr build` — from this directory after GUI edits; toolchain comes from `mise.toml`).
+
+## Development
+
+```text
+src/
+  index.ts             server part: model registration, resolve hook, RPC
+  rpc.ts               JevStatus RPC contract, shared by every part
+  tui.tsx              TUI part: prompt footer status
+  gui.tsx              GUI part: desktop composer pill, built to dist/
+  types.ts             shared types
+  policy/              what the router decides with
+    config.ts          thresholds, limits, classifier list, ROUTER_VERSION
+    routes.ts          route tables, escalation targets, subagent profiles
+    models.ts          the virtual models (jev-auto, jev-lite, jev-claude)
+  routing/             how a request becomes a route
+    classify.ts        turn classification and failure triage (Jev decisions)
+    primary.ts         per-request routing for primary sessions
+    subagent.ts        per-request routing for child sessions
+  session/             reading the session and persisting router state
+    messages.ts        edits and failures read out of the session
+    state.ts           per-turn router state in plugin storage
+    decisions.ts       the per-session decision log
+```
+
+The files at the root of `src/` are the plugin parts that `package.json` exports and the build entry point; the folders are internals of the server part.
+
+Tooling is [Vite+](https://viteplus.dev) (`vp`), installed through `mise.toml`; its config is in `vite.config.ts`.
+
+| Command                                             | What it does                       |
+| --------------------------------------------------- | ---------------------------------- |
+| `vp check`                                          | Format check, lint, and type-check |
+| `vp check --fix`                                    | Apply formatting and lint fixes    |
+| `vp check --no-fmt --no-lint` (`npm run typecheck`) | Type-check only                    |
+| `vp pack` (`npm run build`)                         | Build `dist/gui-experimental.cjs`  |
+
+The same tasks exist as `mise run check`, `mise run typecheck`, and `mise run build`. CI runs `vp check` and `vp pack`.
 
 ## Data sources
 

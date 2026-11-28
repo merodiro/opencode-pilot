@@ -9,3 +9,11 @@ node = "lts"
 [tasks.build]
 description = "Build the desktop GUI bundle"
 run = "vp pack"
+
+[tasks.check]
+description = "Format, lint and type-check"
+run = "vp check"
+
+[tasks.typecheck]
+description = "Type-check only"
+run = "vp check --no-fmt --no-lint"
