@@ -131,7 +131,19 @@ const CLAUDE_AUXILIARY_ROUTES = {
   generate: Model.Ref.parse("claude-agent/haiku#low"),
 } satisfies Record<"title" | "compaction" | "generate", Model.Ref>;
 
-const SUBAGENT_MODEL = Model.Ref.parse("opencode/jev-sub");
+type Auxiliary = Record<"title" | "compaction" | "generate", Model.Ref>;
+
+// Subagents inherit the parent session's model (they are no longer pinned), so a
+// child of `jev-auto` or `jev-claude` reaches the same resolve hook as its parent.
+// Each profile routes children through its own table: one tier cheaper than the
+// parent so fan-out does not drain the parent's quota, while complex delegated
+// work still gets a capable model. Escalation is per route so it always leaves
+// the family that is failing.
+interface SubagentProfile {
+  routes: Record<PlanningRoute, Model.Ref>;
+  escalation: Record<PlanningRoute, Model.Ref>;
+  auxiliary: Auxiliary;
+}
 
 const SUBAGENT_ROUTES = {
   quick: Model.Ref.parse("opencode/hy4-flash-free#none"),
@@ -149,7 +161,58 @@ const SUBAGENT_AUXILIARY = {
   title: Model.Ref.parse("opencode/hy4-flash-free#none"),
   compaction: Model.Ref.parse("opencode/hy4-flash-free#high"),
   generate: Model.Ref.parse("opencode/hy4-flash-free#none"),
-} satisfies Record<"title" | "compaction" | "generate", Model.Ref>;
+} satisfies Auxiliary;
+
+// Free children: `jev-lite` children and sessions still on `opencode/jev-sub`.
+const LITE_SUBAGENT: SubagentProfile = {
+  routes: SUBAGENT_ROUTES,
+  escalation: {
+    quick: SUBAGENT_ESCALATION,
+    standard: SUBAGENT_ESCALATION,
+    complex: SUBAGENT_ESCALATION,
+  },
+  auxiliary: SUBAGENT_AUXILIARY,
+};
+
+// Go children run the tool loop on DeepSeek `#high` (201 tok/s, its own usage
+// pool) and keep Muse for complex delegated work, so the parent's Muse
+// planning budget is not spent by fan-out. Quick stays free.
+const GO_SUBAGENT: SubagentProfile = {
+  routes: {
+    quick: Model.Ref.parse("opencode-go/hy4-flash-free#none"),
+    standard: Model.Ref.parse("opencode-go/deepseek-v4.1-flash#high"),
+    complex: Model.Ref.parse("opencode-go/muse-spark-1.3-contributor"),
+  },
+  escalation: {
+    quick: Model.Ref.parse("opencode-go/deepseek-v4.1-flash#high"),
+    standard: Model.Ref.parse("opencode-go/muse-spark-1.3-contributor"),
+    complex: GO_ESCALATION,
+  },
+  auxiliary: AUXILIARY_ROUTES,
+};
+
+// Claude children never use Opus: Sonnet carries the work at low effort, and
+// medium is kept for complex delegated tasks. This keeps Pro usage for the
+// parent session while subagent output stays Sonnet quality.
+const CLAUDE_SUBAGENT: SubagentProfile = {
+  routes: {
+    quick: Model.Ref.parse("claude-agent/haiku#low"),
+    standard: Model.Ref.parse("claude-agent/sonnet#low"),
+    complex: Model.Ref.parse("claude-agent/sonnet#medium"),
+  },
+  escalation: {
+    quick: Model.Ref.parse("claude-agent/sonnet#medium"),
+    standard: Model.Ref.parse("claude-agent/sonnet#high"),
+    complex: Model.Ref.parse("claude-agent/sonnet#high"),
+  },
+  auxiliary: CLAUDE_AUXILIARY_ROUTES,
+};
+
+function subagentProfileFor(providerID: string): SubagentProfile {
+  if (providerID === "opencode") return LITE_SUBAGENT;
+  if (providerID === "claude-agent") return CLAUDE_SUBAGENT;
+  return GO_SUBAGENT;
+}
 
 function isSubagentModel(providerID: string, modelID: string): boolean {
   return providerID === "opencode" && modelID === "jev-sub";
@@ -889,6 +952,7 @@ async function routeSubagent(
   ctx: Context,
   sessionID: string,
   agent: string,
+  profile: SubagentProfile,
   report?: (model: Model.Ref, tier: JevRoute["tier"]) => Promise<void>,
 ): Promise<Model.Ref> {
   const pick = async (model: Model.Ref, tier: JevRoute["tier"]) => {
@@ -912,11 +976,11 @@ async function routeSubagent(
       invokedSkills: [],
       skillListAvailable: true,
       previousRoute: null,
-      resolvedModel: describeModel(SUBAGENT_ROUTES.quick),
+      resolvedModel: describeModel(profile.routes.quick),
       tier: "quick",
       escalated: false,
     });
-    return pick(SUBAGENT_ROUTES.quick, "quick");
+    return pick(profile.routes.quick, "quick");
   }
 
   const messages = await ctx.session
@@ -924,7 +988,7 @@ async function routeSubagent(
     .catch(() => [] as Messages);
   const userIndex = lastUserIndex(messages);
   if (userIndex < 0 || messages[userIndex].type !== "user")
-    return pick(SUBAGENT_ROUTES.standard, "standard");
+    return pick(profile.routes.standard, "standard");
 
   const user = messages[userIndex];
   const state = await readState(ctx, sessionID);
@@ -962,15 +1026,15 @@ async function routeSubagent(
         skillListAvailable: true,
         previousRoute: state.route ?? null,
         resolvedModel: describeModel(
-          failed ? SUBAGENT_ESCALATION : SUBAGENT_ROUTES[route],
+          failed ? profile.escalation[route] : profile.routes[route],
         ),
         tier: failed ? "escalated" : route,
         escalated: failed,
       });
     }
     return failed
-      ? pick(SUBAGENT_ESCALATION, "escalated")
-      : pick(SUBAGENT_ROUTES[route], route);
+      ? pick(profile.escalation[route], "escalated")
+      : pick(profile.routes[route], route);
   }
 
   const classification = await classify(ctx, user.text, []);
@@ -996,7 +1060,7 @@ async function routeSubagent(
     skillListAvailable: classification.skillListAvailable,
     previousRoute: state?.route ?? null,
     resolvedModel: describeModel(
-      failed ? SUBAGENT_ESCALATION : SUBAGENT_ROUTES[route],
+      failed ? profile.escalation[route] : profile.routes[route],
     ),
     tier: failed ? "escalated" : route,
     escalated: failed,
@@ -1005,8 +1069,8 @@ async function routeSubagent(
     ...(classification.degraded ? { degraded: true } : {}),
   });
   return failed
-    ? pick(SUBAGENT_ESCALATION, "escalated")
-    : pick(SUBAGENT_ROUTES[route], route);
+    ? pick(profile.escalation[route], "escalated")
+    : pick(profile.routes[route], route);
 }
 
 // The four virtual models exist only so OpenCode can select them as the
@@ -1089,16 +1153,25 @@ export default Plugin.define({
       editor.default.set("opencode-go", "jev-auto");
     });
 
-    // Put every visible subagent on the free jev-sub router, including
-    // custom project subagents that pinned another model in their config.
-    await ctx.agent.transform((editor) => {
-      for (const agent of editor.list()) {
-        if (agent.mode !== "subagent" || agent.hidden) continue;
-        editor.update(agent.id, (draft) => {
-          draft.model = SUBAGENT_MODEL;
-        });
+    // Subagents are not pinned. A subagent with no configured model inherits
+    // the parent session's model, so children of a router session reach the
+    // resolve hook below and are routed through that profile's subagent table.
+    // A subagent that pins its own model (including `opencode/jev-sub`) keeps it.
+    // A session's parent never changes, so the lookup is cached for its lifetime.
+    const children = new Map<string, boolean>();
+    const isChild = async (sessionID: string): Promise<boolean> => {
+      const cached = children.get(sessionID);
+      if (cached !== undefined) return cached;
+      try {
+        const info = await ctx.session.get({ sessionID });
+        const child = info.parentID !== undefined;
+        children.set(sessionID, child);
+        return child;
+      } catch {
+        // Unknown: treat as primary for this request and look it up again next time.
+        return false;
       }
-    });
+    };
 
     const registration = await ctx.rpc.register(JevStatus, {
       get: async (input) => {
@@ -1167,7 +1240,7 @@ export default Plugin.define({
         async (event) => {
           if (isSubagentModel(event.model.providerID, event.model.id)) {
             if (event.kind !== "primary") {
-              const model = SUBAGENT_AUXILIARY[event.kind];
+              const model = LITE_SUBAGENT.auxiliary[event.kind];
               event.model = model;
               await report(model, "auxiliary", event.sessionID);
               return;
@@ -1176,6 +1249,7 @@ export default Plugin.define({
               ctx,
               event.sessionID,
               event.agent,
+              LITE_SUBAGENT,
               (model, tier) => report(model, tier, event.sessionID),
             );
             return;
@@ -1183,6 +1257,26 @@ export default Plugin.define({
 
           const routes = routesFor(event.model.providerID, event.model.id);
           if (!routes) return;
+
+          // A child of a router session inherited the router model. Route it
+          // through the profile's cheaper subagent table, not the parent's.
+          if (await isChild(event.sessionID)) {
+            const profile = subagentProfileFor(event.model.providerID);
+            if (event.kind !== "primary") {
+              event.model = profile.auxiliary[event.kind];
+              await report(event.model, "auxiliary", event.sessionID);
+              return;
+            }
+            event.model = await routeSubagent(
+              ctx,
+              event.sessionID,
+              event.agent,
+              profile,
+              (model, tier) => report(model, tier, event.sessionID),
+            );
+            return;
+          }
+
           const auxiliary = auxiliaryFor(event.model.providerID);
 
           if (event.kind === "title") {

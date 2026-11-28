@@ -20,7 +20,7 @@ Or from a checkout, with no other configuration:
 
 The plugin registers its own virtual models and picks the session default, so there is no model bookkeeping to add. Providers that are not available on your account are skipped instead of failing setup.
 
-Select **`opencode-go/jev-auto`** for the full Go router, **`opencode/jev-lite`** for the free lite router, or **`claude-agent/jev-claude`** for the Claude Pro router. Subagents default to **`opencode/jev-sub`**, a free-only router. The session keeps the virtual model while each request is resolved to a real model.
+Select **`opencode-go/jev-auto`** for the full Go router, **`opencode/jev-lite`** for the free lite router, or **`claude-agent/jev-claude`** for the Claude Pro router. Subagents inherit the parent's router and are routed through that profile's cheaper subagent table (see [Subagents](#subagents)). The session keeps the virtual model while each request is resolved to a real model.
 
 The route tables below name specific models on purpose: they were tuned against a 2026-11-26 snapshot. If you use different providers, change the tables in `index.ts`; nothing else depends on them.
 
@@ -73,19 +73,21 @@ Complex free turns run on Seaglass Alpha Free: a stealth model with a 1M context
 
 This profile uses the `claude-agent` provider and never selects Fable. Opus is reserved for complex work at medium effort to conserve Pro usage. Escalation raises Opus to `high` effort, so a struggling complex turn is not re-sent to the same `opus#medium` that was already failing.
 
-### `jev-sub` — free subagent router
+### Subagents
 
-| Request                                   | Model                            |
-| ----------------------------------------- | -------------------------------- |
-| `explore` subagent                        | `hy4-flash-free#none`            |
-| Quick subagent task                       | `hy4-flash-free#none`            |
-| Standard subagent task                    | `hy4-flash-free#high`            |
-| Complex subagent task                     | `seaglass-alpha-free#max`        |
-| Struggle or a failed model request        | `deepseek-v4.1-flash-free#max`   |
-| Titles and transient generation           | `hy4-flash-free#none`            |
-| Compaction                                | `hy4-flash-free#high`            |
+Subagents are not pinned. One with no configured model inherits the parent session's model, and the router detects the child session (it has a `parentID`) and routes it through the parent profile's subagent table instead of the parent's. Each table sits about one tier below its parent, so fan-out does not drain the parent's quota while delegated work keeps a capable model. Escalation is per route and always leaves the struggling model.
 
-All destinations are free. `explore` skips classification entirely because its job is read-only search. Other subagents are classified once per task; the route is cached for the rest of the child session's tool loop. When the child shows repeated tool failures, or a model request fails outright (a per-model free-tier rate limit is the usual cause), the rest of that turn switches families to `opencode/deepseek-v4.1-flash-free#max` instead of retrying the model that is failing. DeepSeek free has 200k context and supports `max` effort. A failed last response keeps the next request on DeepSeek until one succeeds; after a normal reply, the next turn returns to the classified route. The plugin assigns `opencode/jev-sub` to every visible subagent, including custom project subagents that previously pinned a different model.
+| Request         | `jev-auto` child                   | `jev-claude` child | `jev-lite` child / `jev-sub` |
+| --------------- | ---------------------------------- | ------------------ | ---------------------------- |
+| `explore`/quick | `hy4-flash-free#none`              | `haiku#low`        | `hy4-flash-free#none`        |
+| Standard        | `deepseek-v4.1-flash#high`         | `sonnet#low`       | `hy4-flash-free#high`        |
+| Complex         | `muse-spark-1.3-contributor`       | `sonnet#medium`    | `seaglass-alpha-free#max`    |
+| Escalation      | quick→DeepSeek `#high`, standard→Muse, complex→DeepSeek `#max` | quick→`sonnet#medium`, else `sonnet#high` | `deepseek-v4.1-flash-free#max` |
+| Title, compaction | parent profile's auxiliary routes | parent profile's auxiliary routes | `hy4-flash-free` |
+
+Claude children never use Opus. A subagent that pins its own model keeps it; pin **`opencode/jev-sub`** to force a subagent onto the free-only router regardless of the parent.
+
+On the free routers all destinations are free. `explore` skips classification entirely because its job is read-only search. Other subagents are classified once per task; the route is cached for the rest of the child session's tool loop. When the child shows repeated tool failures, or a model request fails outright (a per-model free-tier rate limit is the usual cause), the rest of that turn switches families to `opencode/deepseek-v4.1-flash-free#max` instead of retrying the model that is failing. DeepSeek free has 200k context and supports `max` effort. A failed last response keeps the next request on DeepSeek until one succeeds; after a normal reply, the next turn returns to the classified route.
 
 The built-in `plan` agent stays on a planning route: `quick` is promoted to `standard`, and writing plan files under `~/.opencode/plan/` does not switch the session to the implementation route.
 
@@ -103,7 +105,7 @@ Two failures in a row (a failed tool call or a failed model request), or three a
 - **Retry.** Timeouts, network blips, rate limits, flaky commands or tests, missing binaries, sandbox or permission hiccups, lint noise, and typos in a command or path stay on the implementation route. The turn keeps its route and retries, up to two retries per turn. Failures after each retry are triaged again; no new failure means the retry stands.
 - **Escalate.** A wrong approach, a cross-cutting or architectural change, concurrency or security, a migration, a hard logic bug that survived edits, or failures that keep landing at the same point move the rest of the turn to the hard model and report the `escalated` tier.
 
-Repeated model request failures escalate directly: a provider outage or a per-model rate limit is escaped by switching to the hard model's family, not by retrying the unhealthy endpoint. On the Go router that destination is DeepSeek V4.1 Flash `#max`, not the Muse complex route, so a Muse block or rate limit does not trap the turn. On the free routers it is DeepSeek V4.1 Flash Free `#max`, not the Seaglass complex route. On the Claude router it is `opus#high`. The retry cap, the `escalated` flag, and the failure count when the last retry was granted are stored, so they survive compaction and plugin reloads. `jev-sub` has no implementation phase and no triage; the classified route holds for the child session unless failures escalate it to DeepSeek free.
+Repeated model request failures escalate directly: a provider outage or a per-model rate limit is escaped by switching to the hard model's family, not by retrying the unhealthy endpoint. On the Go router that destination is DeepSeek V4.1 Flash `#max`, not the Muse complex route, so a Muse block or rate limit does not trap the turn. On the free routers it is DeepSeek V4.1 Flash Free `#max`, not the Seaglass complex route. On the Claude router it is `opus#high`. The retry cap, the `escalated` flag, and the failure count when the last retry was granted are stored, so they survive compaction and plugin reloads. Subagents have no implementation phase and no triage; the classified route holds for the child session unless failures escalate it to that route's escalation target.
 
 The free models are limited-time offerings and can be rate-limited. The lite router and `jev-sub` stay on free models; both escape a rate-limited model by switching families to DeepSeek V4.1 Flash Free when a turn or child struggles. The Go router's escalation target, DeepSeek V4.1 Flash `#max`, scores below Muse (32.4 vs 36.6), so on a complex turn it is an escape from an unhealthy or blocked Muse endpoint rather than a capability upgrade. The Go router does not swap to a model outside Go on a runtime quota rejection.
 
