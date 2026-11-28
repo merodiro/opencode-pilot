@@ -5,7 +5,12 @@ import { JevStatus, type JevDecision, type JevRoute } from "./rpc.js";
 type PlanningRoute = "quick" | "standard" | "complex";
 type Route = PlanningRoute | "implementation";
 
-const CLASSIFIERS = [Model.Ref.parse("opencode/jev-1.13-free")];
+// Tried in order. The free classifier goes first; Jev 1.14 on the Go
+// subscription is the fallback when the free one is rate-limited or unavailable.
+const CLASSIFIERS = [
+  Model.Ref.parse("opencode/jev-1.13-free"),
+  Model.Ref.parse("opencode-go/jev-1.14"),
+];
 const COMPLEX_THRESHOLD = 0.5;
 // 0.85 asked for near-certainty before trusting the quick model, but the log
 // shows 88 turns in the 0.6-0.85 band where quick was right: "commit the
@@ -91,6 +96,12 @@ const LITE_ROUTES = {
 // the strongest measured score of the free models and a zero-retention policy.
 const LITE_ESCALATION = Model.Ref.parse("opencode/deepseek-v4.1-flash-free#max");
 
+// Escalation must leave the model that is struggling. The old default reused
+// `routes.complex`, so a complex Go turn (or a Muse region block, rate limit or
+// outage) was re-sent to the same Muse model. DeepSeek `#max` is a different
+// family, zero-retention, not region-gated, and scores 32.4 at ~$0.024/task.
+const GO_ESCALATION = Model.Ref.parse("opencode-go/deepseek-v4.1-flash#max");
+
 const AUXILIARY_ROUTES = {
   title: Model.Ref.parse("opencode-go/hy4-flash-free#none"),
   compaction: Model.Ref.parse("opencode-go/hungerg-free"),
@@ -109,6 +120,10 @@ const CLAUDE_ROUTES = {
   complex: Model.Ref.parse("claude-agent/opus#medium"),
   implementation: Model.Ref.parse("claude-agent/sonnet#medium"),
 } satisfies Record<Route, Model.Ref>;
+
+// Complex turns already run on `opus#medium`, so escalation raises the effort
+// instead of re-sending the same request to the same model.
+const CLAUDE_ESCALATION = Model.Ref.parse("claude-agent/opus#high");
 
 const CLAUDE_AUXILIARY_ROUTES = {
   title: Model.Ref.parse("claude-agent/haiku#low"),
@@ -145,6 +160,12 @@ function routesFor(providerID: string, modelID: string) {
   if (providerID === "opencode" && modelID === "jev-lite") return LITE_ROUTES;
   if (providerID === "claude-agent" && modelID === "jev-claude")
     return CLAUDE_ROUTES;
+}
+
+function escalationFor(providerID: string): Model.Ref {
+  if (providerID === "opencode") return LITE_ESCALATION;
+  if (providerID === "claude-agent") return CLAUDE_ESCALATION;
+  return GO_ESCALATION;
 }
 
 function auxiliaryFor(providerID: string) {
@@ -1185,7 +1206,7 @@ export default Plugin.define({
             event.sessionID,
             event.agent,
             routes,
-            providerID === "opencode" ? LITE_ESCALATION : routes.complex,
+            escalationFor(providerID),
             (model, tier) => report(model, tier, event.sessionID),
           );
         },

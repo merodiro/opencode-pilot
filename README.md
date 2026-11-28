@@ -35,7 +35,7 @@ The route tables below name specific models on purpose: they were tuned against 
 | Complex planning                               | `muse-spark-1.3-contributor#xhigh` | Top effort the model exposes; complex turns are rare enough to spend it.              |
 | Implementation after the first successful edit | `deepseek-v4.1-flash#high`       | 182 tok/s, proven tool loops, and keeps execution off the region-gated model.           |
 | Implementation on a complex turn               | `muse-spark-1.3-contributor#xhigh` | The first edit is not where a hard task gets easier; keeps the planned effort.        |
-| Repeated tool failures                         | `muse-spark-1.3-contributor#xhigh` | Escalate instead of grinding a failing loop on the cheaper tier.                      |
+| Repeated tool failures                         | `deepseek-v4.1-flash#max`        | Escalate to a different family (32.4 Index, zero-retention, not region-gated) so a Muse rate limit, block or outage is escaped instead of retried. |
 | Titles and transient generation                | `hy4-flash-free#none`            | Free and fast.                                                                          |
 | Compaction                                     | `hungerg-free`                   | Free, heavier, and 1M context.                                                          |
 
@@ -67,11 +67,11 @@ Complex free turns run on Seaglass Alpha Free: a stealth model with a 1M context
 | Complex planning                               | `opus#medium`   |
 | Implementation after the first successful edit | `sonnet#medium` |
 | Implementation on a complex turn               | `opus#medium`   |
-| Repeated tool failures                         | `opus#medium`   |
+| Repeated tool failures                         | `opus#high`     |
 | Titles and transient generation                | `haiku#low`     |
 | Compaction                                     | `sonnet#medium` |
 
-This profile uses the `claude-agent` provider and never selects Fable. Opus is reserved for complex work at medium effort to conserve Pro usage.
+This profile uses the `claude-agent` provider and never selects Fable. Opus is reserved for complex work at medium effort to conserve Pro usage. Escalation raises Opus to `high` effort, so a struggling complex turn is not re-sent to the same `opus#medium` that was already failing.
 
 ### `jev-sub` — free subagent router
 
@@ -89,7 +89,7 @@ All destinations are free. `explore` skips classification entirely because its j
 
 The built-in `plan` agent stays on a planning route: `quick` is promoted to `standard`, and writing plan files under `~/.opencode/plan/` does not switch the session to the implementation route.
 
-`opencode/jev-1.13-free` classifies each new user turn as `quick`, `standard`, or `complex`. The classifier receives the latest request, up to three recent user requests, invoked skill descriptions, and the previous route. `quick` requires at least `0.7` probability and a `0.15` margin over `standard`. The bar was lowered from `0.85`/`0.2` after the decision log showed 88 turns in the 0.6–0.85 band where quick was the right call: "commit the changes", "remove .claude", "how does it integrate with shadcn?". Standard was paying planning cost for work quick finished in one or two tool calls. A real skill invocation (`@some-skill`) never routes to `quick`; a plain `@file` or `@package` mention does not block it, because file-scoped lookups are exactly the quick case. If the skill list cannot be read while the prompt has a mention, the router treats it as a possible skill and blocks `quick`. Uncertain results and Jev failures use `standard`. A completed edit/write/patch switches the rest of that turn to the implementation route, but keeps the effort classification earned: a complex turn stays on `#max` (or `opus`) through its tool loop instead of dropping to the implementation tier. The phase is stored with OpenCode's plugin storage, so it survives plugin reloads and compaction. A new user message starts a new classification. Only sessions selecting `opencode-go/jev-auto`, `opencode/jev-lite`, `claude-agent/jev-claude`, or `opencode/jev-sub` are affected.
+`opencode/jev-1.13-free` classifies each new user turn as `quick`, `standard`, or `complex`. If it fails (rate limit, outage, missing provider), `opencode-go/jev-1.14` from the Go subscription is tried next; it is zero-retention and non-training, but region-gated and counts against Go usage. Only when both fail does the turn use `standard`. The classifier receives the latest request, up to three recent user requests, invoked skill descriptions, and the previous route. `quick` requires at least `0.7` probability and a `0.15` margin over `standard`. The bar was lowered from `0.85`/`0.2` after the decision log showed 88 turns in the 0.6–0.85 band where quick was the right call: "commit the changes", "remove .claude", "how does it integrate with shadcn?". Standard was paying planning cost for work quick finished in one or two tool calls. A real skill invocation (`@some-skill`) never routes to `quick`; a plain `@file` or `@package` mention does not block it, because file-scoped lookups are exactly the quick case. If the skill list cannot be read while the prompt has a mention, the router treats it as a possible skill and blocks `quick`. Uncertain results and Jev failures use `standard`. A completed edit/write/patch switches the rest of that turn to the implementation route, but keeps the effort classification earned: a complex turn stays on `#max` (or `opus`) through its tool loop instead of dropping to the implementation tier. The phase is stored with OpenCode's plugin storage, so it survives plugin reloads and compaction. A new user message starts a new classification. Only sessions selecting `opencode-go/jev-auto`, `opencode/jev-lite`, `claude-agent/jev-claude`, or `opencode/jev-sub` are affected.
 
 Two overrides sit on top of the classification:
 
@@ -103,14 +103,14 @@ Two failures in a row (a failed tool call or a failed model request), or three a
 - **Retry.** Timeouts, network blips, rate limits, flaky commands or tests, missing binaries, sandbox or permission hiccups, lint noise, and typos in a command or path stay on the implementation route. The turn keeps its route and retries, up to two retries per turn. Failures after each retry are triaged again; no new failure means the retry stands.
 - **Escalate.** A wrong approach, a cross-cutting or architectural change, concurrency or security, a migration, a hard logic bug that survived edits, or failures that keep landing at the same point move the rest of the turn to the hard model and report the `escalated` tier.
 
-Repeated model request failures escalate directly: a provider outage or a per-model rate limit is escaped by switching to the hard model's family, not by retrying the unhealthy endpoint. On the free routers that destination is DeepSeek V4.1 Flash Free `#max`, not the Seaglass complex route, so a rate limit on one does not trap the turn. The retry cap, the `escalated` flag, and the failure count when the last retry was granted are stored, so they survive compaction and plugin reloads. `jev-sub` has no implementation phase and no triage; the classified route holds for the child session unless failures escalate it to DeepSeek free.
+Repeated model request failures escalate directly: a provider outage or a per-model rate limit is escaped by switching to the hard model's family, not by retrying the unhealthy endpoint. On the Go router that destination is DeepSeek V4.1 Flash `#max`, not the Muse complex route, so a Muse block or rate limit does not trap the turn. On the free routers it is DeepSeek V4.1 Flash Free `#max`, not the Seaglass complex route. On the Claude router it is `opus#high`. The retry cap, the `escalated` flag, and the failure count when the last retry was granted are stored, so they survive compaction and plugin reloads. `jev-sub` has no implementation phase and no triage; the classified route holds for the child session unless failures escalate it to DeepSeek free.
 
-The free models are limited-time offerings and can be rate-limited. The lite router and `jev-sub` stay on free models; both escape a rate-limited model by switching families to DeepSeek V4.1 Flash Free when a turn or child struggles. The full router does not swap to a paid model on a runtime quota rejection.
+The free models are limited-time offerings and can be rate-limited. The lite router and `jev-sub` stay on free models; both escape a rate-limited model by switching families to DeepSeek V4.1 Flash Free when a turn or child struggles. The Go router's escalation target, DeepSeek V4.1 Flash `#max`, scores below Muse (32.4 vs 36.6), so on a complex turn it is an escape from an unhealthy or blocked Muse endpoint rather than a capability upgrade. The Go router does not swap to a model outside Go on a runtime quota rejection.
 
 ## Seeing the active route
 
 - **TUI:** the prompt footer status shows `jev→ <provider>/<model>#<variant>` for the last resolved model and clears when you select another model.
-- **Desktop:** a session-scoped composer pill shows `<tier>: <model>` and hides when you select another model. `escalated` means struggle moved that turn to the hard model; on the free routers that is the DeepSeek free family switch.
+- **Desktop:** a session-scoped composer pill shows `<tier>: <model>` and hides when you select another model. `escalated` means struggle moved that turn to the hard model; on Go that is DeepSeek `#max`, on the free routers the DeepSeek free family switch, and on Claude `opus#high`.
 - **API:** `POST /api/rpc/jev-router.status/get` with body `{"input":{"sessionID":"ses_..."}}` returns that session's route. Omitting `sessionID` returns the most recently reported route. Manually selecting another model records a `manual` route and hides the router pill.
 
 ## Decision log
