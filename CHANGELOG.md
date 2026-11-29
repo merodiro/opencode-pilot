@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.4](https://github.com/merodiro/opencode-pilot/compare/opencode-pilot-v0.1.3...opencode-pilot-v0.1.4) (2026-11-29)
+
+
+### Features
+
+* keep routes on one model to preserve the prompt cache ([594e2c1](https://github.com/merodiro/opencode-pilot/commit/594e2c1e9fc3c23cb3090069e454b90bbd2ac9f8))
+
 ## [0.1.3](https://github.com/merodiro/opencode-pilot/compare/opencode-pilot-v0.1.2...opencode-pilot-v0.1.3) (2026-11-28)
 
 
