@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.3](https://github.com/merodiro/opencode-pilot/compare/opencode-pilot-v0.1.2...opencode-pilot-v0.1.3) (2026-11-28)
+
+
+### Features
+
+* add Jev 1.14 classifier fallback and escalate off the failing route ([f6c291e](https://github.com/merodiro/opencode-pilot/commit/f6c291e32f68eb8de41aee402c010dd83460336b))
+* remove the jev-sub virtual model ([186b8cc](https://github.com/merodiro/opencode-pilot/commit/186b8cce1a26ddc311570136ed97d70996b8e9b4))
+* route subagents through a per-profile tier ([93c5a20](https://github.com/merodiro/opencode-pilot/commit/93c5a20ca7b029301ca77d0f8a52e99e42a5df4e))
+
+
+### Bug Fixes
+
+* scope subagent model failure escalation to the current turn ([1938c60](https://github.com/merodiro/opencode-pilot/commit/1938c60778d80ffe981a0f800b7acf51ec33624f))
+
 ## [0.1.2](https://github.com/merodiro/opencode-pilot/compare/opencode-pilot-v0.1.1...opencode-pilot-v0.1.2) (2026-11-27)
 
 
