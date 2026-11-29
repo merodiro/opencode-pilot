@@ -7,6 +7,7 @@ import {
   subagentProfileFor,
 } from "./policy/routes.js";
 import { loggedDecisions } from "./session/decisions.js";
+import { latestKey } from "./session/state.js";
 import { routePrimary } from "./routing/primary.js";
 import { routeSubagent } from "./routing/subagent.js";
 import { PROFILES } from "./policy/profiles.js";
@@ -87,9 +88,7 @@ export default Plugin.define({
           typeof input.sessionID === "string"
             ? input.sessionID
             : undefined;
-        const key = sessionID
-          ? `jev-router:latest:${sessionID}`
-          : "jev-router:latest";
+        const key = sessionID ? latestKey(sessionID) : "jev-router:latest";
         const current = await ctx.storage.get(key).catch(() => undefined);
         return { route: (current as JevRoute | undefined) ?? null };
       },
@@ -125,7 +124,7 @@ export default Plugin.define({
       };
       latest.set(sessionID, route);
       await ctx.storage
-        .set(`jev-router:latest:${sessionID}`, { ...route })
+        .set(latestKey(sessionID), { ...route })
         .catch(() => undefined);
       await ctx.storage
         .set("jev-router:latest", { ...route })

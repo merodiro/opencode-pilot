@@ -67,6 +67,33 @@ export async function writeState(
   }
 }
 
+/** Storage key of the last route reported for a session (see `report` in index.ts). */
+export function latestKey(sessionID: string): string {
+  return `jev-router:latest:${sessionID}`;
+}
+
+/**
+ * Whether the session's last routed request ran on a conversation model recently
+ * enough that its prompt cache is likely still warm. Auxiliary requests do not
+ * count: after compaction the conversation is a new prefix, so nothing is warm.
+ */
+export async function recentlyActive(
+  ctx: Context,
+  sessionID: string,
+  windowMs: number,
+): Promise<boolean> {
+  try {
+    const value = (await ctx.storage.get(latestKey(sessionID))) as
+      | Record<string, unknown>
+      | undefined;
+    if (!value || typeof value.updated !== "number") return false;
+    if (value.tier === "auxiliary" || value.tier === "manual") return false;
+    return Date.now() - value.updated < windowMs;
+  } catch {
+    return false;
+  }
+}
+
 export function sameState(a: RouterState | undefined, b: RouterState): boolean {
   return (
     a?.userMessageID === b.userMessageID &&

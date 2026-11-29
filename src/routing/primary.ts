@@ -2,9 +2,14 @@ import { Model } from "@opencode/plugin";
 import type { Context } from "@opencode/plugin/promise/plugin";
 import type { JevRoute } from "../rpc.js";
 import type { Messages, PlanningRoute, Route } from "../types.js";
-import { MAX_FAILURE_RETRIES, ROUTER_VERSION } from "../policy/config.js";
+import {
+  MAX_FAILURE_RETRIES,
+  ROUTER_VERSION,
+  WARM_MS,
+} from "../policy/config.js";
 import {
   readState,
+  recentlyActive,
   sameState,
   writeState,
   type RouterState,
@@ -19,9 +24,30 @@ import {
 import { classify, classifyFailure } from "./classify.js";
 import { appendDecision, describeModel } from "../session/decisions.js";
 
-function floorQuickForPlan(route: PlanningRoute, agent: string): PlanningRoute {
+export function floorQuickForPlan(
+  route: PlanningRoute,
+  agent: string,
+): PlanningRoute {
   // An explicit Plan turn should not land on the quickest model.
   return agent === "plan" && route === "quick" ? "standard" : route;
+}
+
+const RANK: Record<PlanningRoute, number> = {
+  quick: 0,
+  standard: 1,
+  complex: 2,
+};
+
+// Model for the rest of a turn after its first edit. A quick turn finishes on the
+// quick model: the task was judged tiny, and switching to the paid model mid-turn
+// would pay a cold re-read for it. A complex turn keeps its planned effort.
+function implementationModel(
+  routes: Record<Route, Model.Ref>,
+  origin: PlanningRoute | undefined,
+): Model.Ref {
+  if (origin === "complex") return routes.complex;
+  if (origin === "quick") return routes.quick;
+  return routes.implementation;
 }
 
 export async function routePrimary(
@@ -111,9 +137,7 @@ export async function routePrimary(
       await writeState(ctx, sessionID, next);
       const model = escalated
         ? escalation
-        : origin === "complex"
-          ? routes.complex
-          : routes.implementation;
+        : implementationModel(routes, origin);
       await appendDecision(ctx, sessionID, {
         ts: Date.now(),
         sessionID,
@@ -136,9 +160,7 @@ export async function routePrimary(
       });
     }
     if (escalated) return pick(escalation, "escalated");
-    return origin === "complex"
-      ? pick(routes.complex, "implementation")
-      : pick(routes.implementation, "implementation");
+    return pick(implementationModel(routes, origin), "implementation");
   }
 
   const classification = origin
@@ -149,7 +171,21 @@ export async function routePrimary(
         recentUserRequests(messages, userIndex),
         state?.route,
       );
-  const route = floorQuickForPlan(origin ?? classification!.route, agent);
+  const requested = floorQuickForPlan(origin ?? classification!.route, agent);
+  // Hold a lower classification at the previous turn's route while that model's
+  // cache is likely warm: a warm turn on the paid model costs less than a cheap
+  // turn followed by a cold return. Only a new turn is held, never an upgrade.
+  const previous: PlanningRoute | undefined =
+    origin !== undefined || state === undefined
+      ? undefined
+      : state.route === "implementation"
+        ? "standard"
+        : state.route;
+  const held =
+    previous !== undefined &&
+    RANK[requested] < RANK[previous] &&
+    (await recentlyActive(ctx, sessionID, WARM_MS));
+  const route = held ? previous : requested;
   const next: RouterState = {
     userMessageID: user.id,
     phase: "planning",
@@ -182,6 +218,7 @@ export async function routePrimary(
         ? { stakes: classification.highStakes }
         : {}),
       ...(classification?.degraded ? { degraded: true } : {}),
+      ...(held ? { held: true } : {}),
       ...(retries > 0 ? { retries } : {}),
     });
   }

@@ -36,6 +36,8 @@ export interface JevDecision {
   keyword?: string;
   /** High-stakes probability when the stakes bump raised the route. */
   stakes?: number;
+  /** Set when a lower classification was held at the previous route while warm. */
+  held?: boolean;
   /** Retries granted this turn when the record came from failure triage. */
   retries?: number;
   degraded?: boolean;

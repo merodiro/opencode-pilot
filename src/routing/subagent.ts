@@ -17,6 +17,7 @@ import {
 } from "../session/messages.js";
 import { appendDecision, describeModel } from "../session/decisions.js";
 import { classify } from "./classify.js";
+import { floorQuickForPlan } from "./primary.js";
 
 export async function routeSubagent(
   ctx: Context,
@@ -108,7 +109,7 @@ export async function routeSubagent(
   }
 
   const classification = await classify(ctx, user.text, []);
-  const route = classification.route;
+  const route = floorQuickForPlan(classification.route, agent);
   await writeState(ctx, sessionID, {
     userMessageID: user.id,
     phase: "planning",

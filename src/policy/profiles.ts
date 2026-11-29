@@ -46,12 +46,16 @@ export const PROFILES = [
       context: 1_048_576,
     },
     primary: {
-      quick: Model.Ref.parse("opencode-go/hy4-flash-free#none"),
+      // Default effort, not `#none`: quick turns that edit finish on this model,
+      // and default reasons only ~230 tokens per request for ~0.5s of latency.
+      quick: Model.Ref.parse("opencode-go/hy4-flash-free"),
       standard: Model.Ref.parse("opencode-go/muse-spark-1.3-contributor"),
       complex: Model.Ref.parse("opencode-go/muse-spark-1.3-contributor#xhigh"),
-      // Long tool loops care about throughput, and keeping execution off the
-      // region-gated model means a Muse block cannot stall implementation.
-      implementation: Model.Ref.parse("opencode-go/deepseek-v4.1-flash#high"),
+      // Same ref as `standard`, so the first edit does not switch models and the
+      // tool loop keeps the planning turn's prompt cache. No effort suffix on
+      // purpose: on Go, an effort change alone has been reported to miss the
+      // cache. A Muse block, rate limit or outage is escaped by `escalation`.
+      implementation: Model.Ref.parse("opencode-go/muse-spark-1.3-contributor"),
     },
     // Escalation must leave the model that is struggling. The old default reused
     // `routes.complex`, so a complex Go turn (or a Muse region block, rate limit or
@@ -63,12 +67,13 @@ export const PROFILES = [
       compaction: Model.Ref.parse("opencode-go/hungerg-free"),
       generate: Model.Ref.parse("opencode-go/hy4-flash-free#none"),
     },
-    // Go children run the tool loop on DeepSeek `#high` (201 tok/s, its own usage
-    // pool) and keep Muse for complex delegated work, so the parent's Muse
-    // planning budget is not spent by fan-out. Quick stays free.
+    // Go children run the tool loop on DeepSeek `#high` and keep Muse for complex
+    // delegated work. Go is one shared allowance: DeepSeek does not spare a
+    // separate Muse budget, it only draws at 1/$100 per token-dollar vs 1/$60 on
+    // Muse. Quick stays free.
     subagent: {
       routes: {
-        quick: Model.Ref.parse("opencode-go/hy4-flash-free#none"),
+        quick: Model.Ref.parse("opencode-go/hy4-flash-free"),
         standard: Model.Ref.parse("opencode-go/deepseek-v4.1-flash#high"),
         complex: Model.Ref.parse("opencode-go/muse-spark-1.3-contributor"),
       },
@@ -95,7 +100,7 @@ export const PROFILES = [
       context: 200_000,
     },
     primary: {
-      quick: Model.Ref.parse("opencode/hy4-flash-free#none"),
+      quick: Model.Ref.parse("opencode/hy4-flash-free"),
       standard: Model.Ref.parse("opencode/hy4-flash-free#high"),
       complex: Model.Ref.parse("opencode/seaglass-alpha-free#max"),
       implementation: Model.Ref.parse("opencode/hy4-flash-free#high"),
@@ -113,7 +118,7 @@ export const PROFILES = [
     // Free children of `jev-lite`.
     subagent: {
       routes: {
-        quick: Model.Ref.parse("opencode/hy4-flash-free#none"),
+        quick: Model.Ref.parse("opencode/hy4-flash-free"),
         standard: Model.Ref.parse("opencode/hy4-flash-free#high"),
         complex: Model.Ref.parse("opencode/seaglass-alpha-free#max"),
       },

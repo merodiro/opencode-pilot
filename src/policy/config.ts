@@ -55,9 +55,18 @@ export const MAX_EVIDENCE_CHARS = 1_000;
 
 export const DECISION_LOG_LIMIT = 60;
 
+// How long the previous turn's model is treated as warm. Prompt caches belong to
+// one model, and the session exports showed between-turn model switches as the
+// largest source of uncached input: a `quick` turn on a free model was cheap, but
+// the next turn paid a cold re-read on the paid model. While warm, a turn that
+// classifies lower than the previous one keeps the previous route; moving up is
+// never held. Matches OpenCode's default cache-warming duration (30 minutes),
+// which keeps the last model's cache alive while the session is idle.
+export const WARM_MS = 30 * 60_000;
+
 // Log-format changes that do not move a threshold still need their own version,
 // so old records are never read as if they had the new fields.
-const POLICY_VERSION = 2;
+const POLICY_VERSION = 3;
 
 // Decisions are only useful when they can be grouped by the policy that produced
 // them. The fingerprint covers every knob that changes routing behaviour, so a
@@ -77,6 +86,7 @@ export const ROUTER_VERSION = (() => {
     stakes: STAKES_THRESHOLD,
     stakesComplex: STAKES_COMPLEX_FLOOR,
     keywords: MAX_KEYWORDS,
+    warm: WARM_MS,
   });
   let hash = 5381;
   for (let index = 0; index < signature.length; index++) {
